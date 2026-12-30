@@ -57,20 +57,26 @@ enum Booster {
         guard let h = FileHandle(forReadingAtPath: logPath) else { return "On" }
         defer { try? h.close() }
         let end = (try? h.seekToEnd()) ?? 0
-        try? h.seek(toOffset: end > 6000 ? end - 6000 : 0)
+        try? h.seek(toOffset: end > 64_000 ? end - 64_000 : 0)
         return read(String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self))
     }
     static func read(_ text: String) -> String {
-        var smooth = true, full = false
+        enum Cap { case unknown, on, failed, away }     // unknown: the log's end does not say
+        var cap = Cap.unknown, paused = false
         for line in text.split(separator: "\n") {
-            if line.contains("GamingNetGuard started") { smooth = false; full = false }     // whatever ran before is over
-            if line.contains("SHAPER ON") { smooth = true }
-            if line.contains("SHAPER OFF") || line.contains("SHAPER FAILED") { smooth = false }
-            if line.contains("GAMING TURBO ON") { full = true }
-            if line.contains("GAMING TURBO OFF") || line.contains("stopped cleanly") { full = false }
+            if line.contains("GamingNetGuard started") { cap = .away; paused = false }     // whatever ran before is over
+            if line.contains("SHAPER ON") { cap = .on }
+            if line.contains("SHAPER OFF") { cap = .away }
+            if line.contains("SHAPER FAILED") { cap = .failed }
+            if line.contains("GAMING TURBO ON") { paused = true }
+            if line.contains("GAMING TURBO OFF") || line.contains("stopped cleanly") { paused = false }
         }
-        if full { return "Uploads capped, AirDrop paused" }
-        return smooth ? "Uploads capped, AirDrop on" : "Not on home Wi-Fi"
+        switch cap {
+        case .on: return paused ? "Uploads capped, AirDrop paused" : "Uploads capped"
+        case .failed: return paused ? "Uploads not capped, AirDrop paused" : "Uploads not capped"
+        case .away: return paused ? "AirDrop paused" : "Not on home Wi-Fi"
+        case .unknown: return paused ? "AirDrop paused" : "On"
+        }
     }
 
     /// One command for `do shell script`, with every part quoted for the shell and then for AppleScript.

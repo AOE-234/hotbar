@@ -52,7 +52,7 @@ struct SettingsView: View {
             } header: { Text("While a game is open") }
             Section {
                 Toggle("Reduce Wi-Fi lag by capping uploads at home", isOn: Binding(get: { model.boosterOn }, set: { model.act(.boosterOn($0)) }))
-                Toggle("Pause AirDrop during games to prevent lag spikes", isOn: $gameWifi).disabled(!model.boosterOn)
+                Toggle("Pause AirDrop during games to help reduce lag spikes", isOn: $gameWifi).disabled(!model.boosterOn)
                 Toggle("Keep AirDrop paused on home Wi-Fi all the time", isOn: Binding(get: { model.boosterFull }, set: { model.act(.boosterFull($0)) })).disabled(!model.boosterOn)
                 LabeledContent("Status", value: model.boosterStatus)
                 if model.boosterNeed != .nothing {
@@ -62,7 +62,7 @@ struct SettingsView: View {
                 }
                 if !model.boosterProblem.isEmpty { Text(model.boosterProblem).foregroundStyle(.secondary) }
             } header: { Text("Wi-Fi lag protection") } footer: {
-                Text("On home Wi-Fi, capping big uploads keeps them from causing lag, and pausing AirDrop stops lag spikes. Turning the top switch on also adjusts some Mac network settings on every network.")
+                Text("On home Wi-Fi, capping big uploads and pausing AirDrop can help reduce lag and lag spikes. Turning the top switch on also adjusts some Mac network settings on every network.")
             }
             Section("App") {
                 Picker("Brightness bar color", selection: $light) { ForEach(Light.all.indices, id: \.self) { Text(Light.all[$0].name).tag($0) } }

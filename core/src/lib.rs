@@ -195,7 +195,7 @@ impl Screens {
             }
             Act::TurnOn if self.mac != 0 => { self.off = true; self.mac_on(); }
             Act::TurnOff if self.mac != 0 => {
-                if !self.limiter.allow(mac::now()) { self.give_up("Something keeps turning the Mac screen on, so Hotbar stopped.".into()); }
+                if !self.limiter.allow(mac::now()) { self.give_up("Something keeps turning the Mac screen on, so Hotbar stopped turning it off.".into()); }
                 else if let Err(e) = self.mac_off() { self.give_up(e); }
             }
             _ => {}

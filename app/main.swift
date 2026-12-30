@@ -261,7 +261,7 @@ func savePicture(_ path: String, settings: Bool) {
         Panel(model: m).background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor)))
     }.padding(36).background(LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.5), Color(red: 0.12, green: 0.17, blue: 0.28)], startPoint: .top, endPoint: .bottom))
     m.opensAtLogin = true
-    m.boosterStatus = "Uploads capped, AirDrop on"
+    m.boosterStatus = "Uploads capped"
     let host: NSView = settings ? NSHostingView(rootView: SettingsView(model: m, height: 1290).background(Color(nsColor: .windowBackgroundColor))) : NSHostingView(rootView: view)
     host.appearance = NSAppearance(named: .darkAqua)
     host.frame = NSRect(origin: .zero, size: host.fittingSize)
@@ -298,7 +298,13 @@ if args.contains("--check-keys") {
     let mine = KeyRelabel.brightness, other: [String: UInt64] = ["HIDKeyboardModifierMappingSrc": 0x7_0000_0039, "HIDKeyboardModifierMappingDst": 0x7_0000_0029]
     let once = KeyRelabel.merged([other], with: mine)
     guard once.count == 5, KeyRelabel.merged(once, with: mine) == once, KeyRelabel.merged(once, with: []) == [other] else { print("FAIL relabel"); exit(1) }
-    guard Booster.read("x SHAPER ON\nx GAMING TURBO ON (a)") == "Uploads capped, AirDrop paused", Booster.read("x SHAPER ON\nx GAMING TURBO ON (a)\nx GAMING TURBO OFF") == "Uploads capped, AirDrop on", Booster.read("x SHAPER OFF") == "Not on home Wi-Fi" else { print("FAIL booster status"); exit(1) }
+    // A VPN can stop the cap while AirDrop still pauses: the status may only name what the booster itself reported.
+    let paused = "\nx GAMING TURBO ON (a)", over = "\nx GAMING TURBO OFF", failed = "x SHAPER FAILED: y"
+    for (said, want) in [("x SHAPER ON", "Uploads capped"), ("x SHAPER ON" + paused, "Uploads capped, AirDrop paused"), ("x SHAPER ON" + paused + over, "Uploads capped"),
+                         (failed, "Uploads not capped"), (failed + paused, "Uploads not capped, AirDrop paused"), (failed + paused + over, "Uploads not capped"), (failed + "\nx SHAPER ON", "Uploads capped"),
+                         ("x SHAPER OFF", "Not on home Wi-Fi"), ("x SHAPER ON\n" + failed, "Uploads not capped"), ("", "On"), (paused, "AirDrop paused"), (paused + over, "On")] where Booster.read(said) != want {
+        print("FAIL booster status: \"\(Booster.read(said))\" instead of \"\(want)\" after \(said)"); exit(1)
+    }
     guard Keys.permission(allowed: true, misses: 1) == (false, 0), Keys.permission(allowed: false, misses: 0) == (false, 1), Keys.permission(allowed: false, misses: 1).drop else { print("FAIL permission"); exit(1) }
     let k = Keys()
     k.choices = KeyChoices(fullScreen: true)
@@ -311,8 +317,8 @@ if args.contains("--check-keys") {
     guard f(true, fn: true), f(true, fn: true, again: true), f(false, fn: true) else { print("FAIL Fn-F"); exit(1) }
     // Its release never arrives; the next plain F must reach the app in front.
     guard f(true, fn: true), !f(true, fn: false), !f(true, fn: false, again: true), !f(false, fn: false) else { print("FAIL plain F after a missed release"); exit(1) }
-    let failed = "The Mac screen did not turn off.", quiet = "Monitor volume: needs permission."
-    guard Panel.shown(failed, needsSound: true) == failed, Panel.shown(quiet, needsSound: true) == "", Panel.shown(quiet, needsSound: false) == quiet else { print("FAIL notes"); exit(1) }
+    let notOff = "The Mac screen did not turn off.", quiet = "Monitor volume: needs permission."
+    guard Panel.shown(notOff, needsSound: true) == notOff, Panel.shown(quiet, needsSound: true) == "", Panel.shown(quiet, needsSound: false) == quiet else { print("FAIL notes"); exit(1) }
     guard afterAsking(.success) == .done, afterAsking(.cannotComplete) == .stop, afterAsking(.attributeUnsupported) == .tryNext else { print("FAIL after asking for full screen"); exit(1) }
     for before in ["x SHAPER ON\nx GAMING TURBO ON (a)", "x SHAPER ON"] {
         guard Booster.read(before + "\nx GamingNetGuard started") == "Not on home Wi-Fi" else { print("FAIL booster after a sudden restart"); exit(1) }
