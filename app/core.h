@@ -6,7 +6,7 @@ typedef struct { uint32_t id; bool builtin; bool adjustable; float brightness; f
 typedef struct {
     DCDisplay displays[8]; uint32_t count;
     bool only_external; bool mac_screen_off; bool has_external; bool monitor_off;
-    bool volume_ready; bool muted; float volume; char note[128];
+    bool volume_ready; bool muted; float volume; float quietest; float loudest; bool loudest_ready; char note[128];
 } DCState;
 /// What a callback is about.
 static const uint32_t DC_BRIGHTNESS = 1;
@@ -22,8 +22,12 @@ void dc_set_only_external(bool on);
 void dc_set_brightness(uint32_t display, float value);
 void dc_monitor_power(bool on);
 void dc_set_volume(float value);
+void dc_set_quietest(float value);
+void dc_set_loudest(float value);
 void dc_toggle_mute(void);
 void dc_take_over(bool on);
+/// May sound go to a monitor now? Not while one that was left loud still has to be turned down.
+bool dc_sound_calm(void);
 bool dc_sound_allowed(void);
 bool dc_brightness_key(uint32_t display, float by);
 bool dc_volume_key(float by);

@@ -9,7 +9,12 @@ const OUTPUT: u32 = four(b"outp");
 pub const DEFAULT_OUTPUT: u32 = four(b"dOut");
 pub const SERVICE_RESTARTED: u32 = four(b"srst");
 pub const SAMPLE_RATE: u32 = four(b"nsrt");
-const CURVE: f32 = 1.6;
+/// The keys go up in 16 steps.
+const STEPS: f32 = 16.0;
+/// Loudness of the first step, in units of the monitor's own volume, at both ends of the "quietest" slider.
+const FIRST: (f32, f32) = (0.03, 0.6);
+/// Tuned by ear: at 1 the first step was too loud, at 3 nobody heard it.
+const USUAL: f32 = 1.6;
 
 pub fn addr(selector: u32, scope: u32) -> PropertyAddress { PropertyAddress { selector, scope, element: 0 } }
 pub fn global(selector: u32) -> PropertyAddress { addr(selector, GLOBAL) }
@@ -45,10 +50,19 @@ pub fn allowed() -> bool {
     tcc_preflight().is_some_and(|f| unsafe { f(Cf::str("kTCCServiceAudioCapture").raw(), std::ptr::null()) } == 0)
 }
 
-pub fn gain(volume: f32, muted: bool) -> f32 {
-    if muted || !volume.is_finite() { 0.0 } else { volume.clamp(0.0, 1.0).powf(CURVE) }
+pub fn gain(volume: f32, muted: bool, curve: f32) -> f32 {
+    if muted || !volume.is_finite() { 0.0 } else { volume.clamp(0.0, 1.0).powf(curve) }
 }
+/// The curve on which the first step is as loud as "quietest" (0 to 1) asks, whatever the monitor's own volume is.
+pub fn curve(quietest: f32, loudest: f32) -> f32 {
+    let first = FIRST.0 * (FIRST.1 / FIRST.0).powf(quietest.clamp(0.0, 1.0));
+    (loudest / first).ln() / STEPS.ln()
+}
+/// Where the "quietest" slider starts, so that this monitor begins on the usual curve.
+pub fn usual_quietest(loudest: f32) -> f32 { ((loudest / STEPS.powf(USUAL) / FIRST.0).ln() / (FIRST.1 / FIRST.0).ln()).clamp(0.0, 1.0) }
 
+/// Two may live side by side for a moment, and macOS wants a name for each.
+static STARTED: AtomicU32 = AtomicU32::new(0);
 /// Shared with the sound thread. No locks and no memory requests happen there.
 struct Shared { target: AtomicU32, now: AtomicU32 }
 
@@ -86,7 +100,7 @@ impl Session {
             let r = AudioHardwareCreateProcessTap(desc.raw(), &mut s.tap);
             if r != 0 { return Err(failed(5, r)); }
             let tap_uid = string(s.tap, four(b"tuid")).ok_or_else(|| failed(6, 0))?;
-            let plist = format!("<plist version=\"1.0\"><dict><key>uid</key><string>io.github.aoe-234.hotbar.{}</string><key>name</key><string>Hotbar</string><key>private</key><integer>1</integer><key>stacked</key><integer>0</integer><key>tapautostart</key><integer>1</integer><key>master</key><string>{u}</string><key>subdevices</key><array><dict><key>uid</key><string>{u}</string></dict></array><key>taps</key><array><dict><key>uid</key><string>{}</string><key>drift</key><integer>1</integer></dict></array></dict></plist>", std::process::id(), esc(&tap_uid), u = esc(uid));
+            let plist = format!("<plist version=\"1.0\"><dict><key>uid</key><string>io.github.aoe-234.hotbar.{}.{}</string><key>name</key><string>Hotbar</string><key>private</key><integer>1</integer><key>stacked</key><integer>0</integer><key>tapautostart</key><integer>1</integer><key>master</key><string>{u}</string><key>subdevices</key><array><dict><key>uid</key><string>{u}</string></dict></array><key>taps</key><array><dict><key>uid</key><string>{}</string><key>drift</key><integer>1</integer></dict></array></dict></plist>", std::process::id(), STARTED.fetch_add(1, Relaxed), esc(&tap_uid), u = esc(uid));
             let data = Cf::own(CFDataCreate(std::ptr::null(), plist.as_ptr(), plist.len() as isize)).ok_or_else(|| failed(7, 0))?;
             let dict = Cf::own(CFPropertyListCreateWithData(std::ptr::null(), data.raw(), 0, std::ptr::null_mut(), std::ptr::null_mut())).ok_or_else(|| failed(8, 0))?;
             let r = AudioHardwareCreateAggregateDevice(dict.raw(), &mut s.device);
@@ -146,12 +160,25 @@ mod tests {
     use super::*;
     #[test]
     fn loudness_curve_matches_the_tuned_one() {
-        assert_eq!(gain(0.0, false), 0.0);
-        assert_eq!(gain(1.0, false), 1.0);
-        assert_eq!(gain(0.7, true), 0.0);
-        assert_eq!(gain(f32::NAN, false), 0.0);
-        assert_eq!(gain(9.0, false), 1.0);
-        assert!((gain(0.0625, false) - 0.0118).abs() < 0.0002);
+        let usual = curve(usual_quietest(15.0), 15.0);
+        assert_eq!(gain(0.0, false, usual), 0.0);
+        assert_eq!(gain(1.0, false, usual), 1.0);
+        assert_eq!(gain(0.7, true, usual), 0.0);
+        assert_eq!(gain(f32::NAN, false, usual), 0.0);
+        assert_eq!(gain(9.0, false, usual), 1.0);
+        assert!((gain(0.0625, false, usual) - 0.0118).abs() < 0.0002);
+    }
+    #[test]
+    fn each_slider_moves_only_its_own_end() {
+        let first = |q, l| l * gain(1.0 / STEPS, false, curve(q, l));
+        for q in [0.0, 0.3, 0.6, 1.0] {
+            for l in [5.0, 15.0, 40.0, 100.0] {
+                assert!((first(q, l) / first(q, 5.0) - 1.0).abs() < 0.01, "the loudest slider moved the first step");
+                let c = curve(q, l);
+                for i in 0..16 { assert!(gain((i + 1) as f32 / 16.0, false, c) > gain(i as f32 / 16.0, false, c), "step {i} is not louder"); }
+            }
+        }
+        assert!(first(1.0, 15.0) > 15.0 * first(0.0, 15.0));
     }
     #[test]
     fn scaling_slides_and_keeps_channels() {

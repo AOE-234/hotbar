@@ -1,9 +1,13 @@
 //! Talks to a monitor's own controls over the video cable.
 use crate::ffi::*;
-use std::{ffi::CStr, thread::sleep, time::Duration};
+use std::{ffi::CStr, sync::{Mutex, MutexGuard}, thread::sleep, time::Duration};
 
 pub const BRIGHTNESS: u8 = 0x10;
 pub const POWER: u8 = 0xD6;
+pub const VOLUME: u8 = 0x62;
+/// The screen worker and the sound worker share one cable. A question and its answer must not be split by the other's.
+static CABLE: Mutex<()> = Mutex::new(());
+fn cable() -> MutexGuard<'static, ()> { CABLE.lock().unwrap_or_else(|e| e.into_inner()) }
 
 pub struct Monitor(Cf);
 
@@ -59,6 +63,7 @@ impl Monitor {
     pub fn read(&self, code: u8) -> Option<(u16, u16)> {
         let (r, w) = (av_read()?, av_write()?);
         for _ in 0..4 {
+            let _ours = cable();
             let q = read_request(code);
             let sent = unsafe { w(self.0.raw(), 0x37, 0x51, q.as_ptr(), 4) };
             sleep(Duration::from_millis(50));
@@ -72,6 +77,7 @@ impl Monitor {
     pub fn write(&self, code: u8, v: u16) -> bool {
         let Some(w) = av_write() else { return false };
         let q = write_request(code, v);
+        let _ours = cable();
         let ok = unsafe { w(self.0.raw(), 0x37, 0x51, q.as_ptr(), 6) } == 0;
         sleep(Duration::from_millis(30));
         ok

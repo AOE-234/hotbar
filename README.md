@@ -7,7 +7,7 @@ The core engine is written in Rust (`core/`) and the menu, shortcuts, and settin
 ## What it does
 
 - **Built-in screen off, lid open:** Turns off the MacBook's screen (and keyboard backlight) while a cabled external monitor is connected, keeping the built-in microphone usable. A separate guard process turns the Mac's screen back on with retries if the monitor disconnects or Hotbar exits. Toggle any time with `⌃⌥⌘M`.
-- **Monitor brightness, volume, and power:** Brightness keys follow the pointer (using hardware DDC and software dimming below 50%), volume keys control HDMI/DisplayPort monitor audio in software when macOS cannot, and `⌃⌥⌘↓` / `⌃⌥⌘↑` turns the monitor off or on. Brightness keys and monitor volume control pause automatically while BetterDisplay is open.
+- **Monitor brightness, volume, and power:** Brightness keys follow the pointer (using hardware DDC and software dimming below 50%), volume keys control HDMI/DisplayPort monitor audio in software when macOS cannot, and `⌃⌥⌘↓` / `⌃⌥⌘↑` turns the monitor off or on. In Settings, two sliders let you tune the first volume step and the monitor's maximum volume (when the monitor allows it). Brightness keys and monitor volume control pause automatically while BetterDisplay is open.
 - **RGB full-range color:** Keeps a Dell S2725QS in SDR RGB full-range mode at native resolution and its highest fixed refresh rate.
 - **Automatic audio routing:** Moves sound from the Mac's built-in speakers to a connected HDMI/DisplayPort monitor or TV, while respecting manual switches back to speakers or headphones.
 - **Stay awake:** Prevents idle display and system sleep while a Dell S2725QS is connected (on AC power only by default).

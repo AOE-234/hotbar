@@ -431,7 +431,39 @@ fn the_last_volume_wins() {
     for s in [Sound::Refresh, Sound::Set(0.2), Sound::Set(0.8)] { m.sound(s); }
     m.pass(2.0);
     assert_eq!(state().s.volume, 0.8);
-    assert_eq!(m.set(|w| w.level), Some(gain(0.8, false)));
+    let s = state().s;
+    assert_eq!(m.set(|w| w.level), Some(gain(0.8, false, crate::audio::curve(s.quietest, s.loudest))));
+}
+/// The Dell's own volume was 5 of 100 and Hotbar only turns down, so 100% was quiet too.
+#[test]
+fn the_monitor_is_only_loud_while_we_turn_it_down() {
+    let m = Mac::new(&[DELL]);
+    m.set(|w| w.speaker = 15);
+    m.open_sound();
+    m.sound(Sound::TakeOver(true));
+    m.pass(1.0);
+    let loudest = || state().s.loudest;
+    assert_eq!((loudest(), m.set(|w| w.speaker)), (15.0, 15), "the first time it stays as it is");
+    assert!(state().s.loudest_ready);
+    m.set(|w| w.blasts = 0);
+    for v in [20.0, 30.0, 400.0, 40.0] { m.sound(Sound::Loudest(v)); }
+    m.pass(1.0);
+    assert_eq!((loudest(), m.set(|w| w.speaker), get("loudest")), (40.0, 40, Some(40.0)));
+    m.sound(Sound::Rebuild);
+    m.pass(1.0);
+    assert_eq!(m.set(|w| w.speaker), 40, "back after a new start of the sound");
+    m.sound(Sound::TakeOver(false));
+    m.pass(1.0);
+    assert_eq!(m.set(|w| w.speaker), 5);
+    // It wakes slowly: tried until it answers.
+    m.set(|w| w.speaker_silent_for(7.0));
+    m.sound(Sound::TakeOver(true));
+    m.pass(12.0);
+    assert_eq!(m.set(|w| w.speaker), 40);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    m.sound(Sound::Quit(tx));
+    m.pass(1.0);
+    assert_eq!((m.set(|w| w.speaker), m.set(|w| w.blasts), get("loudest")), (5, 0, Some(40.0)), "\n{}", m.story());
 }
 #[test]
 fn sound_that_will_not_start_is_tried_for_as_long_as_the_dell_is_there() {
@@ -454,6 +486,89 @@ fn sound_that_will_not_start_is_tried_for_as_long_as_the_dell_is_there() {
     let tried = m.set(|w| w.sound_starts.len());
     m.pass(300.0);
     assert_eq!(m.set(|w| w.sound_starts.len()), tried);
+}
+
+#[test]
+fn the_loudest_slider_never_lets_more_out_than_asked() {
+    for volume in [1.0 / 16.0, 0.5, 1.0] {
+        let m = Mac::new(&[DELL]);
+        m.open_sound();
+        m.sound(Sound::TakeOver(true));
+        m.sound(Sound::Set(volume));
+        m.pass(1.0);
+        let asked = |loudest: f32| loudest * gain(volume, false, crate::audio::curve(state().s.quietest, loudest)) * 1.02;
+        for (from, to) in [(5.0, 100.0), (100.0, 5.0), (5.0, 40.0)] {
+            m.set(|w| w.peak = 0.0);
+            m.sound(Sound::Loudest(to));
+            m.pass(1.0);
+            let peak = m.set(|w| w.peak);
+            assert!(peak <= asked(from).max(asked(to)), "volume {volume}, {from} to {to}: {peak}\n{}", m.story());
+        }
+        // The monitor stays loud whatever it is told.
+        m.set(|w| w.speaker_stuck = true);
+        m.sound(Sound::Loudest(5.0));
+        m.pass(3.0);
+        let out = m.set(|w| w.level.unwrap() * w.speaker as f32);
+        assert!(out <= asked(5.0), "volume {volume}: {out}");
+        m.set(|w| w.speaker_stuck = false);
+        m.pass(60.0);
+        assert_eq!(m.set(|w| w.speaker), 5, "tried until it works");
+    }
+}
+/// Unplugged while it is loud, it comes back loud. It must be turned down before sound goes there, also when ours cannot start.
+#[test]
+fn a_monitor_that_returns_loud_is_turned_down_first() {
+    for (slow, broken) in [(0.0, false), (5.0, false), (0.0, true), (5.0, true)] {
+        let m = Mac::new(&[DELL]);
+        m.open_app(false);
+        m.open_sound();
+        m.sound(Sound::TakeOver(true));
+        m.sound(Sound::Loudest(40.0));
+        m.pass(2.0);
+        assert_eq!(m.set(|w| w.speaker), 40);
+        m.set(|w| w.dell_has_sound = false);
+        m.unplug(DELL);
+        m.sound(Sound::Refresh);
+        m.pass(5.0);
+        m.set(|w| { w.speaker = 40; w.speaker_silent_for(slow); if broken { w.sound_fails = u32::MAX; } });
+        m.plug(DELL);
+        m.pass(0.7);
+        assert_eq!(crate::dc_sound_calm(), slow == 0.0, "slow {slow}\n{}", m.story());
+        m.pass(slow + 3.0);
+        assert!(crate::dc_sound_calm() && m.set(|w| w.speaker) == 5, "\n{}", m.story());
+        m.set(|w| w.dell_has_sound = true);
+        m.sound(Sound::Refresh);
+        m.pass(3.0);
+        assert_eq!(m.set(|w| w.speaker), if broken { 5 } else { 40 }, "\n{}", m.story());
+    }
+}
+
+/// It answers, but stays loud whatever it is told.
+#[test]
+fn a_monitor_that_will_not_turn_down_never_plays_loud_without_us() {
+    let m = Mac::new(&[DELL]);
+    m.open_sound();
+    m.sound(Sound::TakeOver(true));
+    m.sound(Sound::Loudest(100.0));
+    m.pass(2.0);
+    m.set(|w| { w.speaker_stuck = true; w.blasts = 0; });
+    m.sound(Sound::Rebuild);
+    m.pass(5.0);
+    // The new session cannot start either: the old one goes on.
+    m.set(|w| w.sound_fails = 3);
+    m.sound(Sound::Rebuild);
+    m.pass(1.0);
+    assert!(state().s.volume_ready && m.set(|w| w.level.is_some()));
+    m.pass(20.0);
+    assert_eq!((m.set(|w| w.blasts), m.set(|w| w.sound_fails)), (0, 0));
+    // No sound may be sent to it for as long as nobody turns it down.
+    m.set(|w| w.dell_has_sound = false);
+    m.sound(Sound::Refresh);
+    m.pass(300.0);
+    assert!(!crate::dc_sound_calm());
+    m.set(|w| w.speaker_stuck = false);
+    m.pass(31.0);
+    assert!(crate::dc_sound_calm() && m.set(|w| w.speaker) == 5);
 }
 
 /// Anything may happen, in any order. Afterwards an open Mac shows a picture, and the user's own "on" and an unplug both work.

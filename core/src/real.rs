@@ -11,6 +11,7 @@ pub fn listed() -> Vec<u32> {
 pub fn builtin(d: u32) -> bool { unsafe { CGDisplayIsBuiltin(d) != 0 } }
 pub fn active(d: u32) -> bool { unsafe { CGDisplayIsActive(d) != 0 } }
 pub fn maker(d: u32) -> u32 { unsafe { CGDisplayVendorNumber(d) } }
+pub fn model(d: u32) -> u32 { unsafe { CGDisplayModelNumber(d) } }
 pub fn has_place(d: u32) -> bool { ddc::place(d).is_some_and(|p| !p.is_empty()) }
 /// The Mac's own screen, even while it is turned off.
 pub fn find_mac_screen() -> u32 {
@@ -101,20 +102,28 @@ pub fn listen(dev: u32, what: u32, f: AudioListener, on: bool) {
 pub type Guard = Child;
 pub fn start_guard(d: u32) -> Result<Guard, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    guard_command(&exe, d).spawn().map_err(|e| e.to_string())
+    spawn_deaf(&mut guard_command(&exe, d)).map_err(|e| e.to_string())
 }
-/// In a group of its own, or whatever ends the app would end the guard with it. A program that ends all of the user's others must not end the guard either:
-/// it starts deaf to SIGHUP, SIGINT and SIGTERM. The app itself cannot pass that on, because it listens to them.
+/// In a group of its own, or whatever ends the app would end the guard with it.
 fn guard_command(exe: &Path, d: u32) -> Command {
     let mut c = Command::new(exe);
     c.arg("--guard").arg(std::process::id().to_string()).arg(d.to_string()).process_group(0);
-    unsafe { c.pre_exec(|| { for s in [1, 2, 15] { signal(s, 1); } Ok(()) }) };      // 1: ignore, which lasts through the start of the new program
     c
+}
+/// A program that ends all of the user's others must not end the guard either: SIGHUP, SIGINT and SIGTERM never reach it, from its first moment.
+/// A new program keeps what is blocked in the thread that starts it. Nothing may run between copying this program and starting the new one
+/// (`pre_exec`): macOS then ended the copy now and then, because other threads were busy.
+fn spawn_deaf(c: &mut Command) -> std::io::Result<Child> {
+    let (deaf, mut was) = ([1, 2, 15].iter().fold(0u32, |m, s| m | 1 << (s - 1)), 0u32);
+    unsafe { pthread_sigmask(1, &deaf, &mut was) };      // 1: block these too
+    let child = c.spawn();
+    unsafe { pthread_sigmask(3, &was, std::ptr::null_mut()) };      // 3: as it was
+    child
 }
 pub fn guard_alive(g: &mut Guard) -> bool { matches!(g.try_wait(), Ok(None)) }
 pub fn stop_guard(mut g: Guard) { let _ = g.kill(); let _ = g.wait(); }
 
-unsafe extern "C" { fn getppid() -> i32; fn _exit(code: i32) -> !; fn signal(number: i32, how: usize) -> usize; }
+unsafe extern "C" { fn getppid() -> i32; fn _exit(code: i32) -> !; fn pthread_sigmask(how: i32, new: *const u32, old: *mut u32) -> i32; }
 /// Ends the app at once with an error, so the login item starts it again. The usual way out is only safe on the main thread.
 pub fn end_app() -> ! { unsafe { _exit(1) } }
 pub fn parent() -> i32 { unsafe { getppid() } }
@@ -130,11 +139,21 @@ pub fn guard_round() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Copying this busy program first is what macOS sometimes ended. The direct way copies nothing, so nobody is told of a copy.
+    #[test]
+    fn the_guard_starts_without_a_copy_of_the_app() {
+        unsafe extern "C" { fn pthread_atfork(before: Option<extern "C" fn()>, parent: Option<extern "C" fn()>, child: Option<extern "C" fn()>) -> i32; }
+        static COPIED: AtomicBool = AtomicBool::new(false);
+        extern "C" fn copied() { COPIED.store(true, SeqCst); }
+        assert_eq!(unsafe { pthread_atfork(Some(copied), None, None) }, 0);
+        stop_guard(spawn_deaf(guard_command(Path::new("/usr/bin/yes"), 1).stdout(std::process::Stdio::null())).unwrap());
+        assert!(!COPIED.load(SeqCst));
+    }
     #[test]
     fn the_guard_does_not_end_together_with_the_app() {
         unsafe extern "C" { fn getpgid(pid: i32) -> i32; }
         // "yes" takes any words and runs until it is stopped.
-        let mut c = guard_command(Path::new("/usr/bin/yes"), 1).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut c = spawn_deaf(guard_command(Path::new("/usr/bin/yes"), 1).stdout(std::process::Stdio::null())).unwrap();
         let group = unsafe { getpgid(c.id() as i32) };
         let _ = c.kill();
         let _ = c.wait();
@@ -144,7 +163,7 @@ mod tests {
     fn the_guard_outlives_signals_from_its_first_moment() {
         unsafe extern "C" { fn kill(pid: i32, number: i32) -> i32; }
         for s in [1, 2, 15] {
-            let mut c = guard_command(Path::new("/usr/bin/yes"), 1).stdout(std::process::Stdio::null()).spawn().unwrap();
+            let mut c = spawn_deaf(guard_command(Path::new("/usr/bin/yes"), 1).stdout(std::process::Stdio::null())).unwrap();
             assert_eq!(unsafe { kill(c.id() as i32, s) }, 0);
             sleep(Duration::from_millis(100));
             let alive = guard_alive(&mut c);

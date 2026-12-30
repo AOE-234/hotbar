@@ -39,6 +39,7 @@ unsafe extern "C" {
     pub fn CGDisplayIsBuiltin(d: DisplayId) -> u32;
     pub fn CGDisplayIsActive(d: DisplayId) -> u32;
     pub fn CGDisplayVendorNumber(d: DisplayId) -> u32;
+    pub fn CGDisplayModelNumber(d: DisplayId) -> u32;
     pub fn CGRestorePermanentDisplayConfiguration();
     pub fn CGBeginDisplayConfiguration(c: *mut CFRef) -> i32;
     pub fn CGCancelDisplayConfiguration(c: CFRef) -> i32;

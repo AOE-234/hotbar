@@ -13,6 +13,7 @@ use rules::Act;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Mutex, MutexGuard, OnceLock, mpsc::{Receiver, RecvTimeoutError, Sender, channel}};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::{panic::{AssertUnwindSafe, catch_unwind}, thread, time::{Duration, Instant}};
 
 // ---- Shared with Swift; keep in step with app/core.h ----
@@ -22,7 +23,7 @@ pub struct DCDisplay { pub id: u32, pub builtin: bool, pub adjustable: bool, pub
 pub struct DCState {
     pub displays: [DCDisplay; 8], pub count: u32,
     pub only_external: bool, pub mac_screen_off: bool, pub has_external: bool, pub monitor_off: bool,
-    pub volume_ready: bool, pub muted: bool, pub volume: f32, pub note: [c_char; 128],
+    pub volume_ready: bool, pub muted: bool, pub volume: f32, pub quietest: f32, pub loudest: f32, pub loudest_ready: bool, pub note: [c_char; 128],
 }
 pub type Callback = extern "C" fn(kind: u32, display: u32, value: f32, nits: f32);
 const BRIGHTNESS: u32 = 1;
@@ -31,7 +32,7 @@ const CHANGED: u32 = 3;
 
 struct Inner { s: DCState, dell_note: String, sound_note: String }
 const START: Inner = Inner {
-    s: DCState { displays: [DCDisplay { id: 0, builtin: false, adjustable: false, brightness: 0.0, nits: 0.0 }; 8], count: 0, only_external: false, mac_screen_off: false, has_external: false, monitor_off: false, volume_ready: false, muted: false, volume: 0.5, note: [0; 128] },
+    s: DCState { displays: [DCDisplay { id: 0, builtin: false, adjustable: false, brightness: 0.0, nits: 0.0 }; 8], count: 0, only_external: false, mac_screen_off: false, has_external: false, monitor_off: false, volume_ready: false, muted: false, volume: 0.5, quietest: 0.59, loudest: 15.0, loudest_ready: false, note: [0; 128] },
     dell_note: String::new(), sound_note: String::new() };
 static STATE: Mutex<Inner> = Mutex::new(START);
 fn state() -> MutexGuard<'static, Inner> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -39,11 +40,12 @@ static CALLBACK: OnceLock<Callback> = OnceLock::new();
 fn tell(kind: u32, display: u32, value: f32, nits: f32) { if let Some(f) = CALLBACK.get() { f(kind, display, value, nits) } }
 
 enum Screen { Refresh, Step(u32, f32), Set(u32, f32), Power(bool), OnlyExternal(bool), Quit(Sender<()>) }
-enum Sound { Refresh, Rebuild, Step(f32), Set(f32), Mute, TakeOver(bool), Quit(Sender<()>) }
+enum Sound { Refresh, Rebuild, Restarted, Step(f32), Set(f32), Mute, Quietest(f32), Loudest(f32), Speaker, TakeOver(bool), Quit(Sender<()>) }
 static SCREEN: OnceLock<Sender<Screen>> = OnceLock::new();
 static SOUND: OnceLock<Sender<Sound>> = OnceLock::new();
 fn screen(m: Screen) { if let Some(t) = SCREEN.get() { let _ = t.send(m); } }
-fn sound(m: Sound) { if let Some(t) = SOUND.get() { let _ = t.send(m); } }
+#[cfg(test)] fn sound(m: Sound) { mac::pass_sound(m) }
+#[cfg(not(test))] fn sound(m: Sound) { if let Some(t) = SOUND.get() { let _ = t.send(m); } }
 
 // ---- Settings: one "name=value" per line ----
 #[derive(Default)]
@@ -155,7 +157,7 @@ impl Screens {
                 Some(k) => {
                     if k.monitor.is_none() && !builtin(id) {
                         k.monitor = mac::controls(id);
-                        if k.monitor.is_some() { state().s.monitor_off = false; }   // it appeared before it could answer
+                        if k.monitor.is_some() { state().s.monitor_off = false; sound(Sound::Speaker); }   // it appeared before it could answer
                     }
                     Self::read(k);
                     if k.monitor.is_some() && k.level < 0.5 { Self::dim(k); } // macOS forgets this after sleep
@@ -311,6 +313,8 @@ impl Screens {
                 }
                 Err(RecvTimeoutError::Disconnected) => { self.mac_on(); return; }
                 Ok(Screen::Refresh) => {
+                    // A monitor that comes back loud cannot wait for that: macOS may play on it within a second.
+                    sound(Sound::Speaker);
                     // Losing the last monitor is urgent. Everything else waits for the screens to settle.
                     if self.off && externals() == 0 { self.mac_on(); self.publish(); }
                     (due, quiet, late) = (Some(mac::now() + Duration::from_millis(1500)), false, 0);
@@ -370,23 +374,63 @@ fn run_screens(rx: Receiver<Screen>) {
 }
 
 // ---- Sound ----
-extern "C" fn sound_restarted(_: u32, _: u32, _: *const PropertyAddress, _: *mut c_void) -> i32 { sound(Sound::Rebuild); 0 }
+extern "C" fn sound_restarted(_: u32, _: u32, _: *const PropertyAddress, _: *mut c_void) -> i32 { sound(Sound::Restarted); 0 }
 extern "C" fn sound_changed(_: u32, _: u32, _: *const PropertyAddress, _: *mut c_void) -> i32 { sound(Sound::Refresh); 0 }
 
+/// The monitor's own volume while Hotbar is not turning the sound down: then all of it would come out.
+const SAFE: f32 = 5.0;
+/// Whether macOS may be told to play on a monitor: false while one that was left loud still has to be turned down.
+static CALM: AtomicBool = AtomicBool::new(true);
+/// The speaker of the monitor that plays the sound, or that we once turned up.
+struct Speaker { monitor: mac::Monitor, max: u16 }
+impl Speaker {
+    /// The one screen a sound device belongs to: its name begins with the maker and model, 4 hex digits each. With two alike nobody knows which.
+    fn screen(uid: &str) -> Option<u32> {
+        let name = uid.get(..8)?;
+        let mut like = online().into_iter().filter(|d| !builtin(*d) && name == format!("{:04X}{:04X}", mac::maker(*d), (mac::model(*d) as u16).swap_bytes()));
+        like.next().filter(|_| like.next().is_none())
+    }
+    /// Also says how loud it is now, 0 to 100.
+    fn open(d: u32) -> Option<(Speaker, f32)> {
+        let monitor = mac::controls(d)?;
+        let (now, max) = monitor.read(ddc::VOLUME).filter(|v| v.1 > 0)?;
+        Some((Speaker { monitor, max }, now as f32 * 100.0 / max as f32))
+    }
+    /// True once the monitor says so itself.
+    fn set(&self, to: f32) -> bool {
+        let want = (to * self.max as f32 / 100.0).round() as u16;
+        (0..3).any(|_| { self.monitor.write(ddc::VOLUME, want); self.monitor.read(ddc::VOLUME).is_some_and(|v| v.0 == want) })
+    }
+}
+/// How far to turn the sound down while the monitor itself may be as loud as `top`. Never more than was asked for comes out.
+fn level(top: f32) -> f32 {
+    let s = state().s;
+    audio::gain(s.volume, s.muted, audio::curve(s.quietest, s.loudest)) * (s.loudest / top.max(s.loudest))
+}
+
 fn run_sound(rx: Receiver<Sound>) {
+    let mut speaker: Option<Speaker> = None;
+    // The loudest it may be set to at this moment, 0 to 100.
+    let mut top = 0.0;
+    // How often its volume was tried without an answer, plus one. 0: nothing to do. A crash may have left it loud, so there is at the start.
+    let mut waiting = 1;
     let mut session: Option<(u32, Option<f64>, mac::Session)> = None;
+    let mut playing = String::new();
+    // This monitor never answered about its volume, so it is left alone until the sound starts anew.
+    let mut cannot = false;
     let mut enabled = false;
     mac::listen(1, audio::DEFAULT_OUTPUT, sound_changed, true);
     mac::listen(1, audio::SERVICE_RESTARTED, sound_restarted, true);
     // A failed start is tried again, or the monitor would play at full level: ten times quickly, then every 30 s.
     let mut failed = 0;
     let watch = |dev: u32, on: bool| mac::listen(dev, audio::SAMPLE_RATE, sound_changed, on);
-    let mut held: Option<Sound> = None;
+    let mut held = Some(Sound::Speaker);
     loop {
         let mut again = false;
         let m = if let Some(m) = held.take() { m } else {
-            let next = (failed > 0).then(|| mac::now() + Duration::from_secs(if failed <= 10 { 2 } else { 30 }));
+            let next = (failed > 0 || waiting > 0).then(|| mac::now() + Duration::from_secs(if failed.max(waiting) <= 10 { 2 } else { 30 }));
             match mac::wait(&rx, next) {
+                Err(RecvTimeoutError::Timeout) if failed == 0 => Sound::Speaker,
                 Err(RecvTimeoutError::Timeout) => { again = true; Sound::Rebuild }
                 Err(_) => return,
                 Ok(m) => m,
@@ -394,6 +438,10 @@ fn run_sound(rx: Receiver<Sound>) {
         };
         let mut show = false;
         let mut rebuild = false;
+        let mut lost = false;
+        // A slow monitor is only asked for its own sake, never at a volume key.
+        let its_turn = matches!(m, Sound::Speaker | Sound::Loudest(_));
+        let news = matches!(m, Sound::Loudest(_)) || session.is_none() || speaker.is_none() && !cannot;
         match m {
             Sound::Refresh => {
                 mac::sleep(Duration::from_millis(250));
@@ -405,25 +453,45 @@ fn run_sound(rx: Receiver<Sound>) {
                 };
             }
             Sound::Rebuild => rebuild = true,
+            // macOS threw everything away, so there is nothing to hold on to.
+            Sound::Restarted => { rebuild = true; lost = true; }
             Sound::TakeOver(on) => { rebuild = enabled != on || session.is_none(); enabled = on; }
             Sound::Step(by) => { let mut g = state(); g.s.volume = rules::step(g.s.volume, by); if by > 0.0 { g.s.muted = false; } show = true; }
             Sound::Set(v) => { let mut g = state(); g.s.volume = v.clamp(0.0, 1.0); g.s.muted = false; }
             Sound::Mute => { let mut g = state(); g.s.muted = !g.s.muted; show = true; }
-            Sound::Quit(done) => { drop(session.take()); let _ = done.send(()); return; }
+            Sound::Quietest(v) => { state().s.quietest = v.clamp(0.0, 1.0); put("quietest", v.clamp(0.0, 1.0)); }
+            Sound::Loudest(v) => {
+                // A dragged slider sends many. The monitor needs a moment for each, so only the last one counts.
+                let mut last = v;
+                while let Ok(m) = rx.try_recv() { if let Sound::Loudest(v) = m { last = v } else { held = Some(m); break; } }
+                state().s.loudest = last.clamp(SAFE, 100.0);
+                put("loudest", last.clamp(SAFE, 100.0));
+            }
+            // A monitor appeared, or did not answer the last time.
+            Sound::Speaker => {}
+            Sound::Quit(done) => { if let Some(s) = &speaker { s.set(SAFE); } drop(session.take()); let _ = done.send(()); return; }
         }
-        let (volume, muted) = { let g = state(); (g.s.volume, g.s.muted) };
-        let level = audio::gain(volume, muted);
+        if its_turn && news { waiting = waiting.max(1); }
         if rebuild {
             let count = if again { failed + 1 } else { 1 };
             failed = 0;
-            if let Some((dev, _, s)) = session.take() { watch(dev, false); drop(s); }
+            // First the monitor, then our own hand off the sound: in between all of it would come out.
+            let quiet = match speaker.take() { Some(s) => s.set(SAFE), None => waiting == 0 };
+            waiting = 1;
+            cannot = false;
+            let to = if enabled { mac::target() } else { None };
+            // A monitor that would not turn down: the old session stays until the new one has taken over.
+            let mut old = session.take();
+            let let_go = quiet || lost || old.as_ref().map(|o| o.0) != to.as_ref().map(|t| t.0);
+            if let_go && let Some((dev, _, s)) = old.take() { watch(dev, false); drop(s); }
             let mut note = String::new();
-            if enabled && let Some((dev, uid)) = mac::target() {
-                match mac::Session::start(&uid, level) {
-                    Ok(s) => { watch(dev, true); session = Some((dev, mac::rate(dev), s)); }
+            if let Some((dev, uid)) = to {
+                match mac::Session::start(&uid, level(top)) {
+                    Ok(s) => { if old.take().is_some() { watch(dev, false); } watch(dev, true); session = Some((dev, mac::rate(dev), s)); playing = uid; }
                     Err(e) => {
                         if e != "needs permission." { failed = count; }
-                        note = format!("Monitor volume: {e}");
+                        if old.is_none() { note = format!("Monitor volume: {e}"); }
+                        session = old;
                     }
                 }
             }
@@ -431,13 +499,52 @@ fn run_sound(rx: Receiver<Sound>) {
             g.s.volume_ready = session.is_some();
             g.sound_note = note;
         } else {
-            if let Some((_, _, s)) = &session { s.set(level); }
+            let (volume, muted) = { let g = state(); (g.s.volume, g.s.muted) };
             put("volume", volume);
             put("muted", muted);
         }
-        if show { tell(VOLUME, 0, if muted { 0.0 } else { volume }, 0.0); }
-        tell(CHANGED, 0, 0.0, 0.0);
+        if waiting > 0 && (rebuild || its_turn) {
+            let ours: String = get("monitor").unwrap_or_default();
+            let uid = if session.is_some() { &playing } else { &ours };
+            let Some(d) = Speaker::screen(uid) else { waiting = 0; speaker = None; top = 0.0; finish(&session, top, waiting, false, show); continue; };
+            if speaker.is_none() && let Some((s, now)) = Speaker::open(d) {
+                if session.is_some() && get::<f32>("loudest").is_none() {
+                    // The first time: stay as loud as this monitor already is.
+                    let (loudest, quietest) = (now.clamp(SAFE, 100.0), audio::usual_quietest(now.clamp(SAFE, 100.0)));
+                    { let mut g = state(); g.s.loudest = loudest; g.s.quietest = quietest; }
+                    put("loudest", loudest);
+                    put("quietest", quietest);
+                }
+                top = now;
+                speaker = Some(s);
+            }
+            waiting += 1;
+            if let Some(s) = &speaker {
+                let want = if session.is_some() { state().s.loudest } else { top.min(SAFE) };
+                if let Some((_, _, on)) = &session {
+                    put("monitor", &uid[..8]);      // before it is loud, so that it is never forgotten
+                    if want > top {
+                        // Our side first, and time for the sound thread to get there.
+                        top = want;
+                        on.set(level(top));
+                        mac::sleep(Duration::from_millis(60));
+                    }
+                }
+                if s.set(want) { top = want; waiting = 0; }
+            } else if waiting > 10 && (ours.is_empty() || !uid.starts_with(&ours)) { waiting = 0; cannot = true; }
+        }
+        if session.is_none() && waiting == 0 { speaker = None; }
+        finish(&session, top, waiting, speaker.is_some(), show);
     }
+}
+/// The end of every round of the sound worker: the level, and what the app should know.
+fn finish(session: &Option<(u32, Option<f64>, mac::Session)>, top: f32, waiting: i32, found: bool, show: bool) {
+    if let Some((_, _, s)) = session { s.set(level(top)); }
+    CALM.store(session.is_some() || waiting == 0, SeqCst);
+    state().s.loudest_ready = session.is_some() && found && waiting <= 3;
+    let (volume, muted) = { let g = state(); (g.s.volume, g.s.muted) };
+    if show { tell(VOLUME, 0, if muted { 0.0 } else { volume }, 0.0); }
+    tell(CHANGED, 0, 0.0, 0.0);
 }
 
 // ---- Called from Swift ----
@@ -454,11 +561,14 @@ pub unsafe extern "C" fn dc_start(folder: *const c_char, cb: Callback) {
         s.map = std::fs::read_to_string(&s.path).unwrap_or_default().lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.into(), v.into())).collect();
     }
     let (only, volume, muted) = (get("only_external"), get::<f32>("volume"), get("muted"));
+    let (quietest, loudest) = (get::<f32>("quietest").filter(|v| v.is_finite()), get::<f32>("loudest").filter(|v| v.is_finite()));
     {
         let mut g = state();
         g.s.only_external = only.unwrap_or(false);
         g.s.volume = volume.filter(|v| v.is_finite()).unwrap_or(0.25).clamp(0.0, 1.0);
         g.s.muted = muted.unwrap_or(false);
+        if let Some(v) = quietest { g.s.quietest = v.clamp(0.0, 1.0); }
+        if let Some(v) = loudest { g.s.loudest = v.clamp(SAFE, 100.0); }
     }
     let gone = missing();
     if !gone.is_empty() { mac::log(&format!("this macOS no longer offers: {}", gone.join(", "))); }
@@ -490,8 +600,11 @@ pub extern "C" fn dc_state() -> DCState {
 #[unsafe(no_mangle)] pub extern "C" fn dc_set_brightness(d: u32, v: f32) { screen(Screen::Set(d, v)); }
 #[unsafe(no_mangle)] pub extern "C" fn dc_monitor_power(on: bool) { screen(Screen::Power(on)); }
 #[unsafe(no_mangle)] pub extern "C" fn dc_set_volume(v: f32) { sound(Sound::Set(v)); }
+#[unsafe(no_mangle)] pub extern "C" fn dc_set_quietest(v: f32) { sound(Sound::Quietest(v)); }
+#[unsafe(no_mangle)] pub extern "C" fn dc_set_loudest(v: f32) { sound(Sound::Loudest(v)); }
 #[unsafe(no_mangle)] pub extern "C" fn dc_toggle_mute() { sound(Sound::Mute); }
 #[unsafe(no_mangle)] pub extern "C" fn dc_take_over(on: bool) { sound(Sound::TakeOver(on)); }
+#[unsafe(no_mangle)] pub extern "C" fn dc_sound_calm() -> bool { CALM.load(SeqCst) }
 #[unsafe(no_mangle)] pub extern "C" fn dc_sound_allowed() -> bool { audio::allowed() }
 
 /// A brightness key. Returns false when macOS should handle the key itself.
@@ -539,12 +652,12 @@ pub extern "C" fn dc_guard(parent: i32, mac: u32) {
         }
     }
 }
-/// Read-only check of the monitor's controls: brightness, then power.
+/// Read-only check of the monitor's controls: brightness, power and its own volume.
 #[unsafe(no_mangle)]
 pub extern "C" fn dc_print_status() {
     for d in online() {
         let m = if builtin(d) { None } else { ddc::Monitor::open(d) };
-        println!("display {d} builtin={} control={} brightness={:?} power={:?}", builtin(d), m.is_some(), m.as_ref().and_then(|m| m.read(ddc::BRIGHTNESS)), m.as_ref().and_then(|m| m.read(ddc::POWER)));
+        println!("display {d} builtin={} control={} brightness={:?} power={:?} volume={:?}", builtin(d), m.is_some(), m.as_ref().and_then(|m| m.read(ddc::BRIGHTNESS)), m.as_ref().and_then(|m| m.read(ddc::POWER)), m.as_ref().and_then(|m| m.read(ddc::VOLUME)));
     }
     println!("sound target={:?} allowed={}", audio::target(), audio::allowed());
 }

@@ -169,6 +169,8 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if let i = model.rows.firstIndex(where: { $0.id == id }) { model.rows[i].level = v }
             dc_set_brightness(id, v)
         case .volume(let v): model.volume = v; model.muted = false; dc_set_volume(v)
+        case .quietest(let v): model.quietest = v; dc_set_quietest(v)
+        case .loudest(let v): model.loudest = v; dc_set_loudest(v)
         case .mute: dc_toggle_mute()
         case .power(let on): dc_monitor_power(on)
         case .allowKeys:
@@ -231,6 +233,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         KeyboardLight.dark(s.mac_screen_off && Pref.on(Pref.darkKeyboard))
         let volumeWas = model.volumeReady
         model.volumeReady = s.volume_ready; model.muted = s.muted; model.volume = s.volume
+        model.quietest = s.quietest; model.loudest = s.loudest; model.loudestReady = s.loudest_ready
         if volumeWas != model.volumeReady { applyKeys() }
         model.note = withUnsafeBytes(of: &s.note) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
@@ -255,14 +258,14 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 func savePicture(_ path: String, settings: Bool) {
     let m = Model()
     m.rows = [Row(id: 4, name: "DELL S2725QS", builtin: false, level: 0.94, nits: 264)]
-    m.onlyExternal = true; m.hasExternal = true; m.macOff = true; m.volumeReady = true; m.volume = 0.5
+    m.onlyExternal = true; m.hasExternal = true; m.macOff = true; m.volumeReady = true; m.volume = 0.5; m.quietest = 0.59; m.loudest = 15; m.loudestReady = true
     let view = VStack(spacing: 26) {
         BezelFace(bezel: Bezel(symbol: "sun.max.fill", title: "DELL S2725QS", value: 0.94, detail: "264 nits")).background(Capsule().fill(Color(nsColor: .windowBackgroundColor)))
         Panel(model: m).background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor)))
     }.padding(36).background(LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.5), Color(red: 0.12, green: 0.17, blue: 0.28)], startPoint: .top, endPoint: .bottom))
     m.opensAtLogin = true
     m.boosterStatus = "Uploads capped"
-    let host: NSView = settings ? NSHostingView(rootView: SettingsView(model: m, height: 1290).background(Color(nsColor: .windowBackgroundColor))) : NSHostingView(rootView: view)
+    let host: NSView = settings ? NSHostingView(rootView: SettingsView(model: m, height: 1430).background(Color(nsColor: .windowBackgroundColor))) : NSHostingView(rootView: view)
     host.appearance = NSAppearance(named: .darkAqua)
     host.frame = NSRect(origin: .zero, size: host.fittingSize)
     let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)

@@ -35,8 +35,20 @@ struct SettingsView: View {
                 Toggle("Volume keys for the monitor; brightness follows your pointer", isOn: $mediaKeys)
                 Toggle("Keep RGB full-range color (Dell S2725QS)", isOn: $bestColor)
             }
-            Section("Sound") {
+            Section {
                 Toggle("Send sound to the monitor or TV instead of the Mac's speakers", isOn: $monitorSound)
+                if model.volumeReady {
+                    level("First volume step", "\(Int((model.quietest * 100).rounded()))%", 0...1, Binding(get: { model.quietest }, set: { model.act(.quietest($0)) }))
+                    if model.loudestReady {
+                        level("Maximum monitor volume", "\(Int(model.loudest.rounded()))", 5...100, Binding(get: { model.loudest }, set: { model.act(.loudest($0.rounded())) }))
+                    } else {
+                        LabeledContent("Maximum monitor volume", value: "Not available").foregroundStyle(.secondary)
+                    }
+                }
+            } header: { Text("Sound") } footer: {
+                if model.volumeReady {
+                    Text("Test the low end on the first step, and the high end at 100% (start low). On quit, Hotbar lowers the monitor to 5 when it can; a crash may leave sound louder until restart.")
+                }
             }
             Section("Stay awake") {
                 Toggle("Don't let the Mac fall asleep while a Dell S2725QS is connected", isOn: $stayAwake)
@@ -73,6 +85,11 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 520, height: height)
         .onChange(of: [darkKeyboard, macScreenKey, monitorPowerKey, mediaKeys, bestColor, monitorSound, stayAwake, onlyPluggedIn, fullScreenKey, moveKeys, gameMouse, gameWifi]) { model.act(.settingsChanged) }
+    }
+    private func level(_ title: String, _ now: String, _ range: ClosedRange<Float>, _ value: Binding<Float>) -> some View {
+        LabeledContent(title) {
+            HStack { Slider(value: value, in: range).frame(width: 200); Text(now).monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing) }
+        }
     }
     private func key(_ title: String, _ keys: String, _ on: Binding<Bool>) -> some View {
         Toggle(isOn: on) { HStack { Text(title); Spacer(); Text(keys).foregroundStyle(.secondary) } }

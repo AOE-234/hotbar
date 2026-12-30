@@ -11,6 +11,9 @@ struct Row: Identifiable { let id: UInt32; let name: String; let builtin: Bool; 
     var volumeReady = false
     var muted = false
     var volume: Float = 0
+    var quietest: Float = 0
+    var loudest: Float = 5
+    var loudestReady = false
     var note = ""
     var waiting = false
     var needsKeys = false
@@ -31,7 +34,7 @@ struct Row: Identifiable { let id: UInt32; let name: String; let builtin: Bool; 
         return !dark
     }
     var act: (Action) -> Void = { _ in }
-    enum Action { case onlyExternal(Bool), brightness(UInt32, Float), volume(Float), mute, power(Bool), allowKeys, allowSound, settings, settingsChanged, openAtLogin(Bool), boosterOn(Bool), boosterFull(Bool), boosterInstall, editGames, showLog, quit }
+    enum Action { case onlyExternal(Bool), brightness(UInt32, Float), volume(Float), quietest(Float), loudest(Float), mute, power(Bool), allowKeys, allowSound, settings, settingsChanged, openAtLogin(Bool), boosterOn(Bool), boosterFull(Bool), boosterInstall, editGames, showLog, quit }
 }
 
 struct Panel: View {
@@ -65,7 +68,7 @@ struct Panel: View {
                 Button(model.monitorOff ? "Turn Monitor On" : "Turn Monitor Off") { model.act(.power(model.monitorOff)) }.disabled(!model.hasExternal)
                 Spacer()
                 Button("Settings…") { model.act(.settings) }
-                Button("Quit") { model.act(.quit) }.help("Turns the Mac's screen back on and stops shortcuts, stay-awake, game settings and volume control. The monitor may get louder.")
+                Button("Quit") { model.act(.quit) }.help("Turns the Mac's screen back on and stops shortcuts, stay-awake, game settings, and monitor volume keys. Hotbar lowers the monitor's own volume to 5 when it can.")
             }
         }
         .padding(16).frame(width: 320)

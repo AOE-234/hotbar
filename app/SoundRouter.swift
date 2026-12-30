@@ -134,11 +134,13 @@ final class SoundRouter {
         // Observe disappearance immediately, even on a quick unplug and replug.
         _ = look(settled: false)
         // Let Core Audio finish enumerating devices and restoring headphone routes.
-        for delay in [0.8, 2.0, 5.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-                guard ticket == generation else { return }
-                attempt()
-            }
+        for delay in [0.8, 2.0, 5.0] { attempt(ticket, after: delay) }
+    }
+    private func attempt(_ ticket: Int, after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+            guard ticket == generation else { return }
+            // A monitor that was unplugged while it was loud is turned down first.
+            if dc_sound_calm() { attempt() } else { attempt(ticket, after: 1) }
         }
     }
     private func look(settled: Bool) -> SoundDevice? {

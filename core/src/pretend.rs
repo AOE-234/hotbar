@@ -38,6 +38,10 @@ pub struct World {
     sound: Option<(usize, Sender<Sound>)>, pub dell_has_sound: bool, pub sound_fails: u32, pub sound_starts: Vec<Duration>, pub level: Option<f32>,
     pub asked_on: Vec<Duration>, pub layout_restored: Vec<Duration>,
     /// Full looks, each of which also asks the monitor something over its slow cable.
+    /// The monitor's own volume, from when on it answers about it, and how often all of the sound came out.
+    pub speaker: u16, pub speaker_answers_at: Duration, pub blasts: u32, pub speaker_stuck: bool, sessions: u32,
+    /// The loudest that came out while we turned it down.
+    pub peak: f32,
     pub monitor_asked: u32, pub monitor_told: u32,
     /// The Dell's own level, and how far its picture is darkened. macOS forgets the second in sleep and when an app ends.
     pub backlight: u16, pub dimmed: Option<f32>,
@@ -57,6 +61,11 @@ impl World {
         if l.is_empty() { l.push(STAND_IN); }
         l
     }
+    pub fn speaker_silent_for(&mut self, s: f64) { self.speaker_answers_at = self.now + secs(s); }
+    /// Nobody turns the sound down while the monitor itself is set loud.
+    fn check_blast(&mut self) {
+        self.peak = self.peak.max(self.level.unwrap_or(0.0) * self.speaker as f32);
+        if self.level.is_none() && self.speaker > 5 { self.blasts += 1; self.note("the monitor plays at full level"); } }
     fn picture(&self) -> bool { (self.on && !self.lid) || self.others.contains(&DELL) }
     fn note(&mut self, what: impl Into<String>) { let t = self.now.as_secs_f64(); let what = what.into(); self.story.push(format!("{t:9.2} s  {what}")); }
     /// After anything that can change the screens: the app hears of it a moment later, as on the real Mac.
@@ -157,6 +166,8 @@ pub fn listed() -> Vec<u32> { ask(|w, _| w.listed().iter().map(|o| o.id).collect
 pub fn builtin(d: u32) -> bool { ask(|_, _| d == MAC) }
 pub fn active(_: u32) -> bool { ask(|_, _| true) }
 pub fn maker(d: u32) -> u32 { ask(|w, _| w.listed().iter().find(|o| o.id == d).map_or(0, |o| o.maker)) }
+pub fn model(_: u32) -> u32 { 0xA276 }
+pub fn pass_sound(m: Sound) { ask(|w, _| if let Some((id, tx)) = &w.sound { let _ = tx.send(m); w.nudge(*id); }) }
 pub fn has_place(d: u32) -> bool { ask(|w, _| d == MAC || (d == DELL.id && w.now >= w.dell_place_at)) }
 pub fn find_mac_screen() -> u32 { ask(|_, _| MAC) }
 pub fn set_enabled(d: u32, on: bool) -> Result<(), String> {
@@ -181,8 +192,8 @@ pub fn lid_shut() -> bool { ask(|w, _| w.lid) }
 pub struct Monitor;
 pub fn controls(d: u32) -> Option<Monitor> { ask(|w, _| { w.monitor_asked += 1; (d == DELL.id && w.now >= w.dell_answers_at).then_some(Monitor) }) }
 impl Monitor {
-    pub fn read(&self, _: u8) -> Option<(u16, u16)> { ask(|w, _| { w.monitor_asked += 1; Some((w.backlight, 100)) }) }
-    pub fn write(&self, _: u8, v: u16) -> bool { ask(|w, _| { w.backlight = v; w.monitor_told += 1; true }) }
+    pub fn read(&self, code: u8) -> Option<(u16, u16)> { ask(|w, _| { if code == crate::ddc::VOLUME { return (w.now >= w.speaker_answers_at).then_some((w.speaker, 100)); } w.monitor_asked += 1; Some((w.backlight, 100)) }) }
+    pub fn write(&self, code: u8, v: u16) -> bool { ask(|w, _| { if code == crate::ddc::VOLUME { if w.now >= w.speaker_answers_at && !w.speaker_stuck { w.speaker = v; w.check_blast(); } return true; } w.backlight = v; w.monitor_told += 1; true }) }
     pub fn power(&self, _: bool) -> bool { true }
 }
 pub fn dim(_: u32, f: f32) { ask(|w, _| w.dimmed = Some(f)) }
@@ -215,7 +226,7 @@ pub fn wait<T>(rx: &Receiver<T>, until: Option<Instant>) -> Result<T, RecvTimeou
     }
 }
 
-pub fn target() -> Option<(u32, String)> { ask(|w, _| w.dell_has_sound.then(|| (50, "Dell".into()))) }
+pub fn target() -> Option<(u32, String)> { ask(|w, _| w.dell_has_sound.then(|| (50, "10AC76A2-Dell".into()))) }
 pub fn rate(_: u32) -> Option<f64> { ask(|_, _| Some(48000.0)) }
 pub fn listen(_: u32, _: u32, _: crate::AudioListener, _: bool) {}
 pub struct Session;
@@ -225,12 +236,14 @@ impl Session {
             w.sound_starts.push(w.now);
             if w.sound_fails > 0 { w.sound_fails -= 1; return Err("pretend sound trouble".into()); }
             w.level = Some(level);
+            w.sessions += 1;
+            w.check_blast();
             Ok(Session)
         })
     }
-    pub fn set(&self, level: f32) { ask(|w, _| w.level = Some(level)) }
+    pub fn set(&self, level: f32) { ask(|w, _| { w.level = Some(level); w.check_blast(); }) }
 }
-impl Drop for Session { fn drop(&mut self) { ask(|w, _| w.level = None) } }
+impl Drop for Session { fn drop(&mut self) { ask(|w, _| { w.sessions -= 1; if w.sessions == 0 { w.level = None; } w.check_blast(); }) } }
 
 pub struct Guard(usize);
 pub fn start_guard(d: u32) -> Result<Guard, String> {
@@ -269,7 +282,7 @@ impl Mac {
             now: Duration::ZERO, turn: 0, programs: vec![Program::default()], app: None, news: None, seen: vec![],
             on: true, lid: false, others: others.to_vec(), landing: vec![], dark_since: None, longest_dark: Duration::ZERO,
             off_takes: secs(0.3), on_takes: secs(0.3), off_says_error: false, on_fails: 0, on_fails_silently: false, guard_cannot_start: false, dell_place_at: Duration::ZERO, dell_answers_at: Duration::ZERO, sound: None, dell_has_sound: true, sound_fails: 0, sound_starts: vec![], level: None,
-            asked_on: vec![], layout_restored: vec![], monitor_asked: 0, monitor_told: 0, backlight: 88, dimmed: None, asked_under_lock: 0, story: vec![],
+            asked_on: vec![], layout_restored: vec![], monitor_asked: 0, monitor_told: 0, backlight: 88, speaker: 5, speaker_answers_at: Duration::ZERO, blasts: 0, speaker_stuck: false, sessions: 0, peak: 0.0, dimmed: None, asked_under_lock: 0, story: vec![],
         };
         let inside = Arc::new(Inside { w: Mutex::new(w), turn: Condvar::new(), start: Instant::now() });
         ME.set(Some((inside.clone(), 0)));
