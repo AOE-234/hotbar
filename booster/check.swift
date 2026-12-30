@@ -34,7 +34,7 @@ func pretend(_ path: String, _ args: [String]) -> (status: Int32, stdout: String
     case ("pfctl", let a) where a.contains("-X"): mac.holders.remove(a.last!)
     case ("pfctl", let a) where a.contains("-F"): if mac.stuck { return (1, "") }; mac.limit = false
     case ("pfctl", let a) where a.contains("-f"): mac.limit = true
-    case ("pfctl", let a) where a.contains("dummynet"): return (0, mac.limit ? "dummynet out quick on en0 all pipe 1\n" : "")
+    case ("pfctl", let a) where a.contains("dummynet"): return (0, mac.limit ? "dummynet out quick on \(homeInterface) all pipe 1\n" : "")
     case ("ifconfig", _): break
     default: print("FAIL booster: unexpected command \(path) \(args)"); exit(1)
     }

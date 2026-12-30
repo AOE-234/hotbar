@@ -69,8 +69,8 @@ enum Booster {
             if line.contains("GAMING TURBO ON") { full = true }
             if line.contains("GAMING TURBO OFF") || line.contains("stopped cleanly") { full = false }
         }
-        if full { return "Full boost on, AirDrop paused" }
-        return smooth ? "On, ready for a game" : "Waiting for your home Wi-Fi"
+        if full { return "Uploads capped, AirDrop paused" }
+        return smooth ? "Uploads capped, AirDrop on" : "Not on home Wi-Fi"
     }
 
     /// One command for `do shell script`, with every part quoted for the shell and then for AppleScript.
@@ -82,7 +82,7 @@ enum Booster {
     /// Asks for the Mac password in macOS's own window, then installs the copy inside this app.
     static func install(_ done: @escaping (String?) -> Void) {
         guard isWhole else { log("booster install: the booster in this app is not the one it was built with"); return done("This copy of Hotbar is damaged. Install Hotbar again.") }
-        let script = appleScript(["/bin/zsh", "-f", "-c", builtIn("installer"), "install-booster", bundled, builtIn("booster_sum")]) + " with prompt \"Hotbar wants to install its Wi-Fi booster.\" with administrator privileges"
+        let script = appleScript(["/bin/zsh", "-f", "-c", builtIn("installer"), "install-booster", bundled, builtIn("booster_sum")]) + " with prompt \"Hotbar wants to set up its Wi-Fi lag helper.\" with administrator privileges"
         DispatchQueue.global().async {
             let p = Process(), err = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -94,7 +94,7 @@ enum Booster {
                 try p.run()
                 let text = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 p.waitUntilExit()
-                if p.terminationStatus != 0 { problem = text.contains("-128") ? "" : "The booster was not installed. The log has the reason."; log("booster install: \(text)") } else { log("booster installed") }
+                if p.terminationStatus != 0 { problem = text.contains("-128") ? "" : "The Wi-Fi lag helper could not be set up. Check the log for details."; log("booster install: \(text)") } else { log("booster installed") }
             } catch { problem = "The installer did not start."; log("booster install: \(error.localizedDescription)") }
             DispatchQueue.main.async { done(problem) }
         }

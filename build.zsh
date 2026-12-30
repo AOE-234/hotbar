@@ -27,6 +27,6 @@ codesign --verify --strict "$A"
 # What the user would meet after an install. Either may be wanted, so this only says it.
 T="$HOME/Applications/Hotbar.app"; B=/usr/local/libexec/roblox-lag-guard/gaming-net-guard
 who() { codesign -d -r- "$1" 2>/dev/null }
-[[ ! -d "$T" || "$(who "$T")" == "$(who "$A")" ]] || echo "LOOK: to macOS this is another app than the installed one, so the user would have to give every permission again."
-[[ ! -f "$B" ]] || cmp -s "$B" "$A/Contents/Resources/gaming-net-guard" || echo "LOOK: the booster differs from the installed one, so Settings will offer \"Update…\", which needs the user's password."
+[[ ! -d "$T" || "$(who "$T")" == "$(who "$A")" ]] || echo "Note: macOS sees this build as a different app from the installed one, so you will have to grant its permissions again."
+[[ ! -f "$B" ]] || cmp -s "$B" "$A/Contents/Resources/gaming-net-guard" || echo "Note: the Wi-Fi lag helper differs from the installed one, so Settings will offer \"Update…\", which needs your Mac password."
 echo built

@@ -191,7 +191,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.boosterSoon()
             }
         case .editGames:
-            if !FileManager.default.fileExists(atPath: customGamesPath) { FileManager.default.createFile(atPath: customGamesPath, contents: Data("# +Name counts as a game, -Name never does\n".utf8)) }
+            if !FileManager.default.fileExists(atPath: customGamesPath) { FileManager.default.createFile(atPath: customGamesPath, contents: Data("# One per line (app name, bundle ID, or process name): +Name counts as a game, -Name never does\n".utf8)) }
             NSWorkspace.shared.open([URL(fileURLWithPath: customGamesPath)], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration())
         case .showLog: NSWorkspace.shared.open(logURL)
         case .quit: NSApp.terminate(nil)
@@ -261,7 +261,7 @@ func savePicture(_ path: String, settings: Bool) {
         Panel(model: m).background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor)))
     }.padding(36).background(LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.5), Color(red: 0.12, green: 0.17, blue: 0.28)], startPoint: .top, endPoint: .bottom))
     m.opensAtLogin = true
-    m.boosterStatus = "On, ready for a game"
+    m.boosterStatus = "Uploads capped, AirDrop on"
     let host: NSView = settings ? NSHostingView(rootView: SettingsView(model: m, height: 1290).background(Color(nsColor: .windowBackgroundColor))) : NSHostingView(rootView: view)
     host.appearance = NSAppearance(named: .darkAqua)
     host.frame = NSRect(origin: .zero, size: host.fittingSize)
@@ -298,7 +298,7 @@ if args.contains("--check-keys") {
     let mine = KeyRelabel.brightness, other: [String: UInt64] = ["HIDKeyboardModifierMappingSrc": 0x7_0000_0039, "HIDKeyboardModifierMappingDst": 0x7_0000_0029]
     let once = KeyRelabel.merged([other], with: mine)
     guard once.count == 5, KeyRelabel.merged(once, with: mine) == once, KeyRelabel.merged(once, with: []) == [other] else { print("FAIL relabel"); exit(1) }
-    guard Booster.read("x SHAPER ON\nx GAMING TURBO ON (a)") == "Full boost on, AirDrop paused", Booster.read("x SHAPER ON\nx GAMING TURBO ON (a)\nx GAMING TURBO OFF") == "On, ready for a game", Booster.read("x SHAPER OFF") == "Waiting for your home Wi-Fi" else { print("FAIL booster status"); exit(1) }
+    guard Booster.read("x SHAPER ON\nx GAMING TURBO ON (a)") == "Uploads capped, AirDrop paused", Booster.read("x SHAPER ON\nx GAMING TURBO ON (a)\nx GAMING TURBO OFF") == "Uploads capped, AirDrop on", Booster.read("x SHAPER OFF") == "Not on home Wi-Fi" else { print("FAIL booster status"); exit(1) }
     guard Keys.permission(allowed: true, misses: 1) == (false, 0), Keys.permission(allowed: false, misses: 0) == (false, 1), Keys.permission(allowed: false, misses: 1).drop else { print("FAIL permission"); exit(1) }
     let k = Keys()
     k.choices = KeyChoices(fullScreen: true)
@@ -315,7 +315,7 @@ if args.contains("--check-keys") {
     guard Panel.shown(failed, needsSound: true) == failed, Panel.shown(quiet, needsSound: true) == "", Panel.shown(quiet, needsSound: false) == quiet else { print("FAIL notes"); exit(1) }
     guard afterAsking(.success) == .done, afterAsking(.cannotComplete) == .stop, afterAsking(.attributeUnsupported) == .tryNext else { print("FAIL after asking for full screen"); exit(1) }
     for before in ["x SHAPER ON\nx GAMING TURBO ON (a)", "x SHAPER ON"] {
-        guard Booster.read(before + "\nx GamingNetGuard started") == "Waiting for your home Wi-Fi" else { print("FAIL booster after a sudden restart"); exit(1) }
+        guard Booster.read(before + "\nx GamingNetGuard started") == "Not on home Wi-Fi" else { print("FAIL booster after a sudden restart"); exit(1) }
     }
     guard !App.given(needsKeys: true, keys: false, needsSound: true, sound: false), !App.given(needsKeys: false, keys: true, needsSound: true, sound: false), !App.given(needsKeys: true, keys: false, needsSound: false, sound: true),
           App.given(needsKeys: true, keys: true, needsSound: true, sound: false), App.given(needsKeys: false, keys: true, needsSound: true, sound: true) else { print("FAIL waiting for a permission"); exit(1) }

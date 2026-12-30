@@ -4,7 +4,7 @@
 set -euo pipefail
 folder=/usr/local/libexec/roblox-lag-guard; job=/Library/LaunchDaemons/com.local.roblox-lag-guard.plist
 service=system/com.local.roblox-lag-guard
-(( EUID == 0 )) || { echo "Please run this again with your Mac password." >&2; exit 1; }
+(( EUID == 0 )) || { echo "Administrator privileges are needed. Run: sudo /bin/zsh -f booster/remove.sh" >&2; exit 1; }
 # Asked to stop, the booster puts the network settings, the limit and AirDrop back itself.
 /bin/launchctl bootout "$service" 2>/dev/null || true
 for i in {1..100}; do /bin/launchctl print "$service" &>/dev/null || break; /bin/sleep 0.25; done

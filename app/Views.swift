@@ -55,7 +55,7 @@ struct Panel: View {
                 level("Monitor volume", detail: model.muted ? "Muted" : "\(Int((model.volume * 100).rounded()))%", low: model.muted ? "speaker.slash" : "speaker", high: "speaker.wave.3", value: model.muted ? 0 : model.volume, tapLow: { model.act(.mute) }) { model.act(.volume($0)) }
             }
             if model.waiting {
-                Text("BetterDisplay is open, so it still runs your brightness and volume keys. Quit it and this app takes over.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("BetterDisplay is open, so it still handles brightness and monitor volume. Quit it and Hotbar will take over.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if model.needsKeys { ask("Your shortcuts and keys need permission.") { model.act(.allowKeys) } }
             if model.needsSound { ask("Monitor volume needs permission.") { model.act(.allowSound) } }

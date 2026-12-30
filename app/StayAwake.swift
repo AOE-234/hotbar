@@ -53,7 +53,7 @@ final class StayAwakeDell {
     }
 
     func acquireAssertions() {
-        let reason = "Stay awake while on AC power with \(targetDisplayMatch) connected" as CFString
+        let reason = "Keep awake while \(targetDisplayMatch) is connected" as CFString
         if displayAssertionID == nil {
             var id: IOPMAssertionID = 0
             let kr = IOPMAssertionCreateWithName(

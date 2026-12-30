@@ -13,7 +13,7 @@ import SystemConfiguration
 //        verifying exit status and reading back the loaded anchor rules before reporting ON.
 //   2. Gaming Turbo Mode (AWDL awdl0/llw0 down while gaming on home Wi-Fi):
 //      - Triggered instantly by kqueue (EVFILT_VNODE) watching RobloxLagGuard's state directory
-//        for `game-active` (written by game-mode-watcher) or `force-on` / `disable`.
+//        for `game-active` (written by Hotbar) or `force-on` / `disable`.
 //      - The user owns every folder on the way to those files, so root refuses a link anywhere in the path,
 //        reads only small regular files, and never creates or deletes anything there.
 //      - Watches AWDL events via SCDynamicStore, and only while a game is actively running on home Wi-Fi adds

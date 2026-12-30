@@ -6,7 +6,7 @@ set -euo pipefail
 umask 077      # what is made here is for root alone until its rights are set
 new="$1"; sum="$2"; folder=/usr/local/libexec/roblox-lag-guard; job=/Library/LaunchDaemons/com.local.roblox-lag-guard.plist
 service=system/com.local.roblox-lag-guard
-(( EUID == 0 )) || { echo "needs administrator" >&2; exit 1; }
+(( EUID == 0 )) || { echo "Needs administrator privileges." >&2; exit 1; }
 # Only the system may be able to change any folder on the way.
 for d in /usr/local /usr/local/libexec "$folder"; do
   [[ -e "$d" || -L "$d" ]] || /bin/mkdir -m 755 "$d"
