@@ -1,3 +1,5 @@
+<img src="logo/logo.png" width="128" alt="Hotbar logo">
+
 # Hotbar
 
 Hotbar is a small Mac menu bar app for using a MacBook with an external monitor. It lets you turn off the built-in screen while keeping the lid open, control monitor brightness, volume, and power from your keyboard, and handle a few everyday desktop and gaming annoyances in one place.

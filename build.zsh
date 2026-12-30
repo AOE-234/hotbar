@@ -7,6 +7,7 @@ S=(swiftc -O -swift-version 5 -target arm64-apple-macosx27.0 -warnings-as-errors
 rm -rf "$A"      # or files from an earlier build would be carried along
 mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
 cp app/Info.plist "$A/Contents/Info.plist"
+cp logo/Hotbar.icns "$A/Contents/Resources/"
 (cd core && cargo build --release --quiet && cargo test --quiet && cargo clippy --quiet --all-targets -- -D warnings)
 clang -O2 -Wall -Wextra -Werror -fobjc-arc -mmacosx-version-min=27.0 -include app/core.h -c app/ColorMode.m -o build/ColorMode.o
 clang -O2 -Wall -Wextra -Werror -mmacosx-version-min=27.0 -include app/core.h -c app/Signals.c -o build/Signals.o

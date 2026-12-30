@@ -434,7 +434,7 @@ fn the_last_volume_wins() {
     let s = state().s;
     assert_eq!(m.set(|w| w.level), Some(gain(0.8, false, crate::audio::curve(s.quietest, s.loudest))));
 }
-/// The Dell's own volume was 5 of 100 and Hotbar only turns down, so 100% was quiet too.
+/// Hotbar only turns down, so a monitor whose own volume is low is quiet at 100% too.
 #[test]
 fn the_monitor_is_only_loud_while_we_turn_it_down() {
     let m = Mac::new(&[DELL]);

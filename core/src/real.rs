@@ -110,7 +110,7 @@ fn guard_command(exe: &Path, d: u32) -> Command {
     c.arg("--guard").arg(std::process::id().to_string()).arg(d.to_string()).process_group(0);
     c
 }
-/// A program that ends all of the user's others must not end the guard either: SIGHUP, SIGINT and SIGTERM never reach it, from its first moment.
+/// A program that ends all of the user's other programs must not end the guard either: SIGHUP, SIGINT and SIGTERM never reach it, from its first moment.
 /// A new program keeps what is blocked in the thread that starts it. Nothing may run between copying this program and starting the new one
 /// (`pre_exec`): macOS then ended the copy now and then, because other threads were busy.
 fn spawn_deaf(c: &mut Command) -> std::io::Result<Child> {
