@@ -89,20 +89,30 @@ enum Booster {
     static func install(_ done: @escaping (String?) -> Void) {
         guard isWhole else { log("booster install: the booster in this app is not the one it was built with"); return done("This copy of Hotbar is damaged. Install Hotbar again.") }
         let script = appleScript(["/bin/zsh", "-f", "-c", builtIn("installer"), "install-booster", bundled, builtIn("booster_sum")]) + " with prompt \"Hotbar wants to set up its Wi-Fi lag helper.\" with administrator privileges"
+        asAdministrator(script) { status, text in
+            guard let status else { log("booster install: \(text)"); return done("The installer did not start.") }
+            guard status != 0 else { log("booster installed"); return done(nil) }
+            log("booster install: \(text)")
+            done(text.contains("-128") ? "" : "The Wi-Fi lag helper could not be set up. Check the log for details.")
+        }
+    }
+
+    /// Runs a finished script that asks for the password. No status: it did not start.
+    static func asAdministrator(_ script: String, _ done: @escaping (Int32?, String) -> Void) {
         DispatchQueue.global().async {
             let p = Process(), err = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             p.arguments = ["-e", script]
             p.standardError = err
             p.standardOutput = FileHandle.nullDevice
-            var problem: String?
+            var status: Int32?, text = ""
             do {
                 try p.run()
-                let text = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                text = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 p.waitUntilExit()
-                if p.terminationStatus != 0 { problem = text.contains("-128") ? "" : "The Wi-Fi lag helper could not be set up. Check the log for details."; log("booster install: \(text)") } else { log("booster installed") }
-            } catch { problem = "The installer did not start."; log("booster install: \(error.localizedDescription)") }
-            DispatchQueue.main.async { done(problem) }
+                status = p.terminationStatus
+            } catch { text = error.localizedDescription }
+            DispatchQueue.main.async { [status, text] in done(status, text) }
         }
     }
 }

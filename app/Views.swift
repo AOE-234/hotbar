@@ -7,6 +7,7 @@ struct Row: Identifiable { let id: UInt32; let name: String; let builtin: Bool; 
     var onlyExternal = false
     var hasExternal = false
     var macOff = false
+    var screen = ScreenKept()
     var monitorOff = false
     var volumeReady = false
     var muted = false
@@ -34,7 +35,7 @@ struct Row: Identifiable { let id: UInt32; let name: String; let builtin: Bool; 
         return !dark
     }
     var act: (Action) -> Void = { _ in }
-    enum Action { case onlyExternal(Bool), brightness(UInt32, Float), volume(Float), quietest(Float), loudest(Float), mute, power(Bool), allowKeys, allowSound, settings, settingsChanged, openAtLogin(Bool), boosterOn(Bool), boosterFull(Bool), boosterInstall, editGames, showLog, quit }
+    enum Action { case onlyExternal(Bool), screenOn(Bool), brightness(UInt32, Float), volume(Float), quietest(Float), loudest(Float), mute, power(Bool), allowKeys, allowSound, settings, settingsChanged, openAtLogin(Bool), boosterOn(Bool), boosterFull(Bool), boosterInstall, editGames, showLog, quit }
 }
 
 struct Panel: View {
@@ -50,6 +51,13 @@ struct Panel: View {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch)
+            Toggle(isOn: Binding(get: { model.screen.on }, set: { model.act(.screenOn($0)) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep the screen on").font(.headline)
+                    Text(model.screen.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch)
+            if model.screen.onlyOthers { Button("Keep On") { model.act(.screenOn(true)) }.controlSize(.small) }
             Divider()
             ForEach(model.rows) { row in
                 level(row.name, detail: nitsText(row.nits), low: "sun.min", high: "sun.max", value: row.level) { model.act(.brightness(row.id, $0)) }

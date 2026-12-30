@@ -17,11 +17,12 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let model = Model(), keys = Keys(), bezel = BezelWindow(), popover = NSPopover()
     var item: NSStatusItem!
     var retry: Timer?
-    let mover = Mover(), awake = StayAwakeDell(), sound = SoundRouter(), color = ColorKeeper(), games = GameModeWatcher()
+    let mover = Mover(), awake = StayAwakeDell(), keeper = ScreenKeeper(), sound = SoundRouter(), color = ColorKeeper(), games = GameModeWatcher()
     let relabel = KeyRelabel()
     let handover = DispatchQueue(label: "handover")
     var ready = Set<OldHelper>()
     var settingsWindow: NSWindow?
+    var screenLook: Timer?
     var boosterGone = false         // what macOS last said
     var apps: NSKeyValueObservation?
 
@@ -49,6 +50,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         model.opensAtLogin = Login.isOn
         // A copy that crashed may have left the keyboards changed. Not while BetterDisplay is open: its entries could look like ours.
         if isInstalled && !betterDisplayOpen() { relabel.apply() }
+        keeper.hold(Pref.on(Pref.screenOn))
         settle()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in if self?.keys.lostPermission() == true { self?.settle() } }.tolerance = 2
         takeOver([.stayAwake, .sound, .color, .games])
@@ -130,6 +132,34 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+        watchScreen()
+    }
+
+    /// What keeps the screen on, whoever started it. Looked at only while the menu or Settings can be seen.
+    func lookAtScreen() {
+        let now = ScreenKept.now(own: keeper.holds, dell: awake.keepsScreenOn)
+        if model.screen != now { model.screen = now }
+    }
+    func watchScreen() {
+        lookAtScreen()
+        guard screenLook == nil else { return }
+        screenLook = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
+            guard let self, popover.isShown || settingsWindow?.isVisible == true else { t.invalidate(); self?.screenLook = nil; return }
+            if popover.isShown || settingsWindow?.occlusionState.contains(.visible) == true { lookAtScreen() }
+        }
+        screenLook?.tolerance = 0.5
+    }
+    func keepScreenOn(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: Pref.screenOn)
+        keeper.hold(on)
+        guard !on else { return lookAtScreen() }
+        // Off means off: also what the Dell rule, a command or macOS's own setting holds.
+        if awake.keepsScreenOn { UserDefaults.standard.set(false, forKey: Pref.stayAwake); applyFeatures() }
+        let now = ScreenKept.now(own: keeper.holds, dell: awake.keepsScreenOn)
+        ScreenKeeper.end(now.commands)
+        model.screen = now.after()
+        if now.never { ScreenKeeper.letScreenSleep { [weak self] in self?.lookAtScreen() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.lookAtScreen() }      // whether they really went
     }
 
     func betterDisplayOpen() -> Bool { NSRunningApplication.runningApplications(withBundleIdentifier: old).contains { !$0.isTerminated } }
@@ -165,6 +195,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func act(_ a: Model.Action) {
         switch a {
         case .onlyExternal(let on): model.onlyExternal = on; dc_set_only_external(on)
+        case .screenOn(let on): keepScreenOn(on)
         case .brightness(let id, let v):
             if let i = model.rows.firstIndex(where: { $0.id == id }) { model.rows[i].level = v }
             dc_set_brightness(id, v)
@@ -242,6 +273,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let b = item.button else { return }
         if popover.isShown { popover.performClose(nil); return }
         dc_displays_changed()
+        watchScreen()
         popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
     }
@@ -249,7 +281,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ note: Notification) {
         relabel.set(brightness: false, volume: false)
         keys.choices = KeyChoices()
-        games.stop(); awake.stop(); sound.stop(); color.stop()
+        games.stop(); awake.stop(); keeper.hold(false); sound.stop(); color.stop()
         dc_stop()
         KeyboardLight.dark(false)
     }
@@ -258,14 +290,14 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 func savePicture(_ path: String, settings: Bool) {
     let m = Model()
     m.rows = [Row(id: 4, name: "DELL S2725QS", builtin: false, level: 0.94, nits: 264)]
-    m.onlyExternal = true; m.hasExternal = true; m.macOff = true; m.volumeReady = true; m.volume = 0.5; m.quietest = 0.59; m.loudest = 15; m.loudestReady = true
+    m.onlyExternal = true; m.hasExternal = true; m.macOff = true; m.volumeReady = true; m.volume = 0.5; m.quietest = 0.59; m.loudest = 15; m.loudestReady = true; m.screen = settings ? ScreenKept(own: true) : ScreenKept(apps: ["Google Chrome"])
     let view = VStack(spacing: 26) {
         BezelFace(bezel: Bezel(symbol: "sun.max.fill", title: "DELL S2725QS", value: 0.94, detail: "264 nits")).background(Capsule().fill(Color(nsColor: .windowBackgroundColor)))
         Panel(model: m).background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor)))
     }.padding(36).background(LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.5), Color(red: 0.12, green: 0.17, blue: 0.28)], startPoint: .top, endPoint: .bottom))
     m.opensAtLogin = true
     m.boosterStatus = "Uploads capped"
-    let host: NSView = settings ? NSHostingView(rootView: SettingsView(model: m, height: 1430).background(Color(nsColor: .windowBackgroundColor))) : NSHostingView(rootView: view)
+    let host: NSView = settings ? NSHostingView(rootView: SettingsView(model: m, height: 1490).background(Color(nsColor: .windowBackgroundColor))) : NSHostingView(rootView: view)
     host.appearance = NSAppearance(named: .darkAqua)
     host.frame = NSRect(origin: .zero, size: host.fittingSize)
     let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -333,6 +365,7 @@ if args.contains("--check-keys") {
     guard OtherApp(.current) == nil else { print("FAIL Fn-F would ask Hotbar's own window"); exit(1) }
     guard Booster.isWhole else { print("FAIL the booster in this app is not the one it was built with"); exit(1) }
     if let wrong = checkMadeUpInputs() { print("FAIL \(wrong)"); exit(1) }
+    if let wrong = checkScreenKept() { print("FAIL screen on: \(wrong)"); exit(1) }
     if let wrong = checkSoundRouting() { print("FAIL sound: \(wrong)"); exit(1) }
     print("keys and sound routing ok"); exit(0)
 }

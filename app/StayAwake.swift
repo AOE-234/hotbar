@@ -48,6 +48,8 @@ final class StayAwakeDell {
         displayAssertionID != nil || systemAssertionID != nil
     }
 
+    var keepsScreenOn: Bool { displayAssertionID != nil }
+
     private var fullyHolding: Bool {
         displayAssertionID != nil && systemAssertionID != nil
     }

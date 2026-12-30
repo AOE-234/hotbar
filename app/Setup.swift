@@ -5,6 +5,8 @@ enum Pref {
     static let darkKeyboard = "darkKeyboard", macScreenKey = "macScreenKey", monitorPowerKey = "monitorPowerKey", mediaKeys = "mediaKeys"
     static let bestColor = "bestColor", monitorSound = "monitorSound", stayAwake = "stayAwake", onlyPluggedIn = "onlyPluggedIn"
     static let fullScreenKey = "fullScreenKey", moveKeys = "moveKeys", gameMouse = "gameMouse", gameWifi = "gameWifi"
+    /// Off until chosen, unlike the others: a Mac that never locks itself must be somebody's wish.
+    static let screenOn = "screenOn"
     static let all = [darkKeyboard, macScreenKey, monitorPowerKey, mediaKeys, bestColor, monitorSound, stayAwake, onlyPluggedIn, fullScreenKey, moveKeys, gameMouse, gameWifi]
     static func on(_ key: String) -> Bool { UserDefaults.standard.bool(forKey: key) }
     static func register() { UserDefaults.standard.register(defaults: Dictionary(uniqueKeysWithValues: all.map { ($0, true) }).merging(["light": 1]) { a, _ in a }) }

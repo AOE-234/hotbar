@@ -51,6 +51,11 @@ struct SettingsView: View {
                 }
             }
             Section("Stay awake") {
+                Toggle(isOn: Binding(get: { model.screen.on }, set: { model.act(.screenOn($0)) })) {
+                    Text("Keep the screen on")
+                    Text(model.screen.detail)
+                }
+                if model.screen.onlyOthers { Button("Keep On") { model.act(.screenOn(true)) } }
                 Toggle("Don't let the Mac fall asleep while a Dell S2725QS is connected", isOn: $stayAwake)
                 Toggle("Only when plugged in to power", isOn: $onlyPluggedIn).disabled(!stayAwake)
             }
